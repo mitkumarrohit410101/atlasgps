@@ -988,7 +988,8 @@
             </div>
         </header>
 
-        <!-- ===== METRIC CARDS ===== -->
+        <!-- ===== HIDDEN UI SECTIONS (kept for future use) ===== -->
+        <!-- <div style="display:none">
         <section class="metrics-grid" id="metricsGrid">
             <div class="metric-card">
                 <div class="metric-label">Vehicles Tracked</div>
@@ -1010,20 +1011,20 @@
                 <div class="metric-value" id="metricLastSync" style="font-size: 20px;">—</div>
                 <div class="metric-sub" id="metricLastSyncSub">Not yet synced</div>
             </div>
-        </section>
+        </section> -->
 
         <!-- ===== TABS ===== -->
-        <div class="tabs-container">
+        <!-- <div class="tabs-container">
             <div class="tabs">
                 <button class="tab active" data-tab="mileage" onclick="switchTab('mileage', this)">Mileage Data</button>
                 <button class="tab" data-tab="devices" onclick="switchTab('devices', this)">Devices</button>
                 <button class="tab" data-tab="history" onclick="switchTab('history', this)">Sync History</button>
                 <button class="tab" data-tab="logs" onclick="switchTab('logs', this)">Logs</button>
             </div>
-        </div>
+        </div> -->
 
         <!-- ===== MILEAGE TAB ===== -->
-        <div class="tab-content active" id="tab-mileage">
+        <!-- <div class="tab-content active" id="tab-mileage">
             <div class="action-bar">
                 <div class="search-container">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -1091,10 +1092,10 @@
                     </table>
                 </div>
             </div>
-        </div>
+        </div> -->
 
         <!-- ===== DEVICES TAB ===== -->
-        <div class="tab-content" id="tab-devices">
+        <!-- <div class="tab-content" id="tab-devices">
             <div class="table-card">
                 <div class="table-wrapper">
                     <table>
@@ -1120,10 +1121,10 @@
                     </table>
                 </div>
             </div>
-        </div>
+        </div> -->
 
         <!-- ===== SYNC HISTORY TAB ===== -->
-        <div class="tab-content" id="tab-history">
+        <!-- <div class="tab-content" id="tab-history">
             <div class="table-card">
                 <div class="panel-title">Sync Execution History</div>
                 <div id="syncHistoryContent">
@@ -1133,10 +1134,10 @@
                     </div>
                 </div>
             </div>
-        </div>
+        </div> -->
 
         <!-- ===== LOGS TAB ===== -->
-        <div class="tab-content" id="tab-logs">
+        <!-- <div class="tab-content" id="tab-logs">
             <div class="table-card">
                 <div class="panel-title" style="justify-content: space-between;">
                     <span>Application Logs</span>
@@ -1149,13 +1150,14 @@
                 </div>
             </div>
         </div>
+        </div> -->
+        <!-- ===== END HIDDEN UI SECTIONS ===== -->
 
     </div>
 
     <script>
         // ========== CONFIG ==========
         const API_BASE = "http://localhost:8090";
-        let allMileageData = [];
         let pollInterval = null;
 
         // ========== API HELPERS ==========
@@ -1181,20 +1183,6 @@
                 toast.style.animation = "slide-out 0.3s ease-in forwards";
                 setTimeout(() => toast.remove(), 300);
             }, 5000);
-        }
-
-        // ========== TAB SWITCHING ==========
-        function switchTab(tabName, btn) {
-            document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
-            document.querySelectorAll(".tab-content").forEach(c => c.classList.remove("active"));
-            btn.classList.add("active");
-            document.getElementById(`tab-${tabName}`).classList.add("active");
-
-            // Load data when switching tabs
-            if (tabName === "mileage") loadMileage();
-            if (tabName === "devices") loadDevices();
-            if (tabName === "history") loadSyncHistory();
-            if (tabName === "logs") loadLogs();
         }
 
         // ========== SYNC TRIGGER ==========
@@ -1239,7 +1227,6 @@
             try {
                 const status = await api("/status");
                 updateStatusPill(status.last_status);
-                updateMetrics(status);
 
                 if (status.last_status !== "running") {
                     clearInterval(pollInterval);
@@ -1248,7 +1235,6 @@
 
                     if (status.last_status === "success") {
                         showToast(`Sync complete! ${status.records_synced} records synced.`, "success");
-                        loadMileage();
                     } else if (status.last_status === "error") {
                         showToast("Sync failed: " + (status.last_error || "Unknown error"), "error");
                     }
@@ -1268,210 +1254,11 @@
             text.textContent = labels[status] || status;
         }
 
-        function updateMetrics(data) {
-            document.getElementById("metricDevices").textContent = data.devices_fetched || "—";
-            document.getElementById("metricSynced").textContent = data.records_synced || "—";
-            document.getElementById("metricPositions").textContent = data.positions_fetched || "—";
-
-            if (data.last_run) {
-                const d = new Date(data.last_run);
-                document.getElementById("metricLastSync").textContent = d.toLocaleTimeString();
-                document.getElementById("metricLastSyncSub").textContent = d.toLocaleDateString();
-            }
-
-            if (data.records_synced > 0) {
-                document.getElementById("metricSyncedSub").textContent =
-                    `+ ${data.records_skipped || 0} skipped (duplicates)`;
-            }
-        }
-
-        // ========== LOAD MILEAGE DATA ==========
-        async function loadMileage() {
-            try {
-                const data = await api("/mileage");
-                allMileageData = data;
-                renderMileageTable(data);
-            } catch (err) {
-                // Server might not be running yet
-            }
-        }
-
-        function renderMileageTable(data) {
-            const tbody = document.getElementById("mileageTableBody");
-
-            if (!data || data.length === 0) {
-                tbody.innerHTML = `
-                    <tr><td colspan="6">
-                        <div class="empty-state">
-                            <div class="empty-state-icon">📡</div>
-                            <div class="empty-state-title">No mileage data yet</div>
-                            <div class="empty-state-desc">Click "Run Sync" to fetch vehicle mileage from Atlas GPS</div>
-                        </div>
-                    </td></tr>`;
-                return;
-            }
-
-            tbody.innerHTML = data.map(row => {
-                const reg = row.registration || "Unknown";
-                const initial = reg.charAt(0).toUpperCase();
-                const mileage = row.mileage_km != null ? Number(row.mileage_km).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : "—";
-                const speed = row.speed != null ? row.speed : null;
-                const speedHtml = speed !== null
-                    ? (speed > 0
-                        ? `<span class="speed-badge speed-moving">${speed.toFixed(0)} km/h</span>`
-                        : `<span class="speed-badge speed-stopped">Stopped</span>`)
-                    : `<span style="color:var(--text-muted)">—</span>`;
-                const coords = (row.latitude && row.longitude)
-                    ? `<span class="coords-text">${Number(row.latitude).toFixed(4)}, ${Number(row.longitude).toFixed(4)}</span>`
-                    : `<span style="color:var(--text-muted)">—</span>`;
-                const fixTime = row.fix_time ? new Date(row.fix_time).toLocaleString() : "—";
-
-                return `
-                    <tr>
-                        <td>
-                            <div class="registration-cell">
-                                <div class="reg-badge">${initial}</div>
-                                <div>
-                                    <div class="reg-name">${reg}</div>
-                                    <div class="reg-id">ID: ${row.device_id}</div>
-                                </div>
-                            </div>
-                        </td>
-                        <td style="font-family: monospace; font-size: 12px; color: var(--text-muted);">${row.device_id}</td>
-                        <td>${mileage !== "—" ? `<span class="mileage-value">${mileage}</span><span class="mileage-unit">km</span>` : `<span style="color:var(--text-muted)">—</span>`}</td>
-                        <td>${speedHtml}</td>
-                        <td>${coords}</td>
-                        <td style="color: var(--text-muted); font-size: 12px;">${fixTime}</td>
-                    </tr>`;
-            }).join("");
-        }
-
-        function filterTable() {
-            const query = document.getElementById("searchInput").value.toLowerCase();
-            const filtered = allMileageData.filter(r =>
-                (r.registration || "").toLowerCase().includes(query) ||
-                (r.device_id || "").toLowerCase().includes(query)
-            );
-            renderMileageTable(filtered);
-        }
-
-        // ========== LOAD DEVICES ==========
-        async function loadDevices() {
-            try {
-                const data = await api("/devices");
-                const tbody = document.getElementById("devicesTableBody");
-
-                if (!data || data.length === 0) {
-                    tbody.innerHTML = `
-                        <tr><td colspan="5">
-                            <div class="empty-state">
-                                <div class="empty-state-icon">📋</div>
-                                <div class="empty-state-title">No devices loaded</div>
-                                <div class="empty-state-desc">Run a sync to populate the device list</div>
-                            </div>
-                        </td></tr>`;
-                    return;
-                }
-
-                tbody.innerHTML = data.map(d => `
-                    <tr>
-                        <td style="font-weight: 600; color: var(--text-primary);">${d.registration || "—"}</td>
-                        <td style="font-family: monospace; font-size: 12px;">${d.device_id}</td>
-                        <td>${d.device_name || "—"}</td>
-                        <td>${d.status || "—"}</td>
-                        <td style="color: var(--text-muted); font-size: 12px;">${d.updated_at ? new Date(d.updated_at).toLocaleString() : "—"}</td>
-                    </tr>
-                `).join("");
-            } catch (err) { /* server not ready */ }
-        }
-
-        // ========== LOAD SYNC HISTORY ==========
-        async function loadSyncHistory() {
-            try {
-                const data = await api("/sync-history");
-                const container = document.getElementById("syncHistoryContent");
-
-                if (!data || data.length === 0) {
-                    container.innerHTML = `
-                        <div class="empty-state">
-                            <div class="empty-state-icon">📊</div>
-                            <div class="empty-state-title">No sync history</div>
-                            <div class="empty-state-desc">Sync history will appear here after running a sync</div>
-                        </div>`;
-                    return;
-                }
-
-                container.innerHTML = data.map(s => {
-                    const isSuccess = s.status === "success";
-                    const started = s.started_at ? new Date(s.started_at).toLocaleString() : "—";
-                    return `
-                        <div class="sync-entry">
-                            <div class="sync-entry-left">
-                                <div class="sync-status-icon ${isSuccess ? 'success' : 'error'}">
-                                    ${isSuccess ? '✅' : '❌'}
-                                </div>
-                                <div>
-                                    <div class="sync-entry-label">${isSuccess ? 'Completed' : 'Failed'}</div>
-                                    <div class="sync-entry-meta">${started}</div>
-                                </div>
-                            </div>
-                            <div class="sync-entry-right">
-                                <div class="sync-count">${s.records_synced || 0} synced</div>
-                                <div class="sync-time">${s.devices_count || 0} devices · ${s.positions_count || 0} positions</div>
-                            </div>
-                        </div>`;
-                }).join("");
-            } catch (err) { /* server not ready */ }
-        }
-
-        // ========== LOAD LOGS ==========
-        async function loadLogs() {
-            try {
-                const data = await api("/logs?lines=100");
-                const viewer = document.getElementById("logViewer");
-
-                if (!data.logs || data.logs.length === 0) {
-                    viewer.innerHTML = '<div class="log-line" style="color: var(--text-muted);">No logs yet...</div>';
-                    return;
-                }
-
-                viewer.innerHTML = data.logs.map(line => {
-                    let cls = "";
-                    if (line.includes("ERROR")) cls = "log-line-error";
-                    else if (line.includes("WARNING")) cls = "log-line-warning";
-                    else if (line.includes("INFO")) cls = "log-line-info";
-                    return `<div class="log-line ${cls}">${escapeHtml(line.trim())}</div>`;
-                }).join("");
-
-                viewer.scrollTop = viewer.scrollHeight;
-            } catch (err) { /* server not ready */ }
-        }
-
-        // ========== EXPORTS ==========
-        function exportCSV() {
-            window.open(`${API_BASE}/export/csv`, "_blank");
-            showToast("CSV export downloading...", "info");
-        }
-
-        function exportJSON() {
-            window.open(`${API_BASE}/export/json`, "_blank");
-            showToast("JSON export downloading...", "info");
-        }
-
-        // ========== UTILITIES ==========
-        function escapeHtml(text) {
-            const div = document.createElement("div");
-            div.textContent = text;
-            return div.innerHTML;
-        }
-
         // ========== INITIAL LOAD ==========
         document.addEventListener("DOMContentLoaded", async () => {
-            // Try loading existing data
             try {
                 const status = await api("/status");
                 updateStatusPill(status.last_status);
-                updateMetrics(status);
 
                 if (status.last_status === "running") {
                     const btn = document.getElementById("syncBtn");
@@ -1480,8 +1267,6 @@
                     startPolling();
                 }
             } catch (err) { /* server not ready */ }
-
-            loadMileage();
         });
     </script>
 </body>

@@ -36,6 +36,7 @@ import threading
 from config import (
     DEVICES_API,
     POSITIONS_API,
+    POSITIONS_EXTENDED_API,
     DB_NAME,
     LOG_FILE,
     LOG_LEVEL,
@@ -125,13 +126,36 @@ def init_db():
                 latitude REAL,
                 longitude REAL,
                 speed REAL,
+                speed_can REAL,
                 course REAL,
+                ignition_state TEXT,
+                fuel_level_perc REAL,
+                fuel_level_litres REAL,
+                total_fuel REAL,
+                engine_speed REAL,
+                engine_total_hours REAL,
                 fix_time TEXT,
                 server_time TEXT,
                 created_at TEXT,
                 UNIQUE(device_id, fix_time)
             )
         """)
+
+        # Add new columns if they don't exist (migration for existing DBs)
+        new_columns = [
+            ("speed_can", "REAL"),
+            ("ignition_state", "TEXT"),
+            ("fuel_level_perc", "REAL"),
+            ("fuel_level_litres", "REAL"),
+            ("total_fuel", "REAL"),
+            ("engine_speed", "REAL"),
+            ("engine_total_hours", "REAL"),
+        ]
+        for col_name, col_type in new_columns:
+            try:
+                cursor.execute(f"ALTER TABLE mileage_logs ADD COLUMN {col_name} {col_type}")
+            except sqlite3.OperationalError:
+                pass  # Column already exists
 
         # Sync log — records each sync execution
         cursor.execute("""
@@ -201,6 +225,29 @@ def fetch_positions():
     return data
 
 
+def fetch_positions_extended():
+    """Fetch extended positions with mileage/fuel data from Atlas positionsextended endpoint."""
+    logger.info("Fetching extended positions (with mileage) from API...")
+    res = requests.get(POSITIONS_EXTENDED_API, timeout=60)
+    res.raise_for_status()
+    data = res.json()
+
+    # Handle dict response with 'positionList' key
+    if isinstance(data, dict):
+        for key in ["positionList", "positions", "data"]:
+            if key in data and isinstance(data[key], list):
+                logger.info(f"Extended positions extracted from key '{key}'")
+                data = data[key]
+                break
+
+    if not isinstance(data, list):
+        logger.error(f"Unexpected extended positions response type: {type(data).__name__}. Raw: {str(data)[:200]}")
+        data = []
+
+    logger.info(f"Extended positions fetched: {len(data)}")
+    return data
+
+
 # ==============================
 # DATA STORAGE
 # ==============================
@@ -232,8 +279,11 @@ def insert_mileage(conn, record):
         conn.execute("""
             INSERT INTO mileage_logs
             (device_id, registration, mileage_gps, total_distance, mileage_display,
-             latitude, longitude, speed, course, fix_time, server_time, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             latitude, longitude, speed, speed_can, course,
+             ignition_state, fuel_level_perc, fuel_level_litres, total_fuel,
+             engine_speed, engine_total_hours,
+             fix_time, server_time, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             record["device_id"],
             record["registration"],
@@ -243,7 +293,14 @@ def insert_mileage(conn, record):
             record.get("latitude"),
             record.get("longitude"),
             record.get("speed"),
+            record.get("speed_can"),
             record.get("course"),
+            record.get("ignition_state"),
+            record.get("fuel_level_perc"),
+            record.get("fuel_level_litres"),
+            record.get("total_fuel"),
+            record.get("engine_speed"),
+            record.get("engine_total_hours"),
             record.get("fix_time"),
             record.get("server_time"),
             datetime.now(timezone.utc).isoformat(),
@@ -258,7 +315,7 @@ def insert_mileage(conn, record):
 # ==============================
 
 def process_data(devices, positions):
-    
+    """Process devices and extended position data, storing mileage and telemetry."""
     logger.info("Processing and matching data...")
 
     # Build device lookup: id → device info
@@ -293,7 +350,7 @@ def process_data(devices, positions):
                 status=info.get("status"),
             )
 
-        # Then process positions and insert mileage
+        # Then process extended positions and insert mileage
         for pos in positions:
             try:
                 device_id = pos.get("deviceId")
@@ -306,7 +363,7 @@ def process_data(devices, positions):
                         fix_time = f"{dt.get('year')}-{dt.get('month'):02d}-{dt.get('day'):02d}T{dt.get('hour'):02d}:{dt.get('minute'):02d}:{dt.get('seconds'):02d}Z"
                     except (TypeError, ValueError):
                         fix_time = str(dt)
-                    server_time = fix_time # Fallback
+                    server_time = fix_time  # Fallback
                 else:
                     fix_time = pos.get("fixTime") or pos.get("dateTime")
                     server_time = pos.get("serverTime") or fix_time
@@ -323,10 +380,17 @@ def process_data(devices, positions):
                     lat = pos["coordinate"].get("latitude")
                     lon = pos["coordinate"].get("longitude")
 
-                # Handle attributes nesting or top-level mileage
-                attrs = pos.get("attributes", {})
-                mileage_gps = attrs.get("mileageGPS") or attrs.get("mileagegps") or pos.get("mileageGPS")
-                total_distance = attrs.get("totalDistance") or attrs.get("totaldistance") or pos.get("totalDistance")
+                # --- Extended fields from positionsextended endpoint ---
+                # totaldistance is in meters from the extended API
+                total_distance = pos.get("totaldistance")
+                # mileagegps is in km from the extended API
+                mileage_gps = pos.get("mileagegps")
+
+                # Fallback: check nested attributes (for compatibility)
+                if total_distance is None and mileage_gps is None:
+                    attrs = pos.get("attributes", {})
+                    mileage_gps = attrs.get("mileageGPS") or attrs.get("mileagegps")
+                    total_distance = attrs.get("totalDistance") or attrs.get("totaldistance")
 
                 # Use best available mileage value (convert meters → km)
                 mileage_display = None
@@ -335,19 +399,35 @@ def process_data(devices, positions):
                 elif mileage_gps is not None:
                     mileage_display = round(float(mileage_gps), 2)
 
+                # Fuel and engine data from extended endpoint
+                fuel_level_perc = pos.get("fuellevelperc")
+                fuel_level_litres = pos.get("fuellevellitres")
+                total_fuel = pos.get("totalfuel")
+                engine_speed = pos.get("enginespeed")
+                engine_total_hours = pos.get("enginetotalhours")
+                speed_can = pos.get("speedcan")
+                ignition_state = pos.get("ignitionState")
+
                 device_info = device_map.get(str(device_id), {})
                 registration = device_info.get("name", "Unknown")
 
                 record = {
                     "device_id": str(device_id),
                     "registration": registration,
-                    "mileage_gps": float(mileage_gps) if mileage_gps else None,
-                    "total_distance": float(total_distance) if total_distance else None,
+                    "mileage_gps": float(mileage_gps) if mileage_gps is not None else None,
+                    "total_distance": float(total_distance) if total_distance is not None else None,
                     "mileage_display": mileage_display,
                     "latitude": lat,
                     "longitude": lon,
                     "speed": pos.get("speed"),
+                    "speed_can": float(speed_can) if speed_can is not None else None,
                     "course": pos.get("course") or pos.get("heading"),
+                    "ignition_state": ignition_state,
+                    "fuel_level_perc": float(fuel_level_perc) if fuel_level_perc is not None else None,
+                    "fuel_level_litres": float(fuel_level_litres) if fuel_level_litres is not None else None,
+                    "total_fuel": float(total_fuel) if total_fuel is not None else None,
+                    "engine_speed": float(engine_speed) if engine_speed is not None else None,
+                    "engine_total_hours": float(engine_total_hours) if engine_total_hours is not None else None,
                     "fix_time": fix_time,
                     "server_time": server_time,
                 }
@@ -356,8 +436,10 @@ def process_data(devices, positions):
                 if inserted:
                     synced += 1
                     mileage_str = f"{mileage_display} km" if mileage_display is not None else "no mileage"
+                    fuel_str = f", fuel: {fuel_level_perc}%" if fuel_level_perc is not None else ""
+                    fuel_str += f" ({fuel_level_litres}L)" if fuel_level_litres is not None else ""
                     logger.info(
-                        f"SYNCED: {registration} (ID:{device_id}) → {mileage_str}"
+                        f"SYNCED: {registration} (ID:{device_id}) → {mileage_str}{fuel_str}"
                     )
                 else:
                     skipped += 1
@@ -367,7 +449,8 @@ def process_data(devices, positions):
 
             except Exception as e:
                 skipped += 1
-                logger.error(f"Processing error for position: {e}")
+                logger.error(f"Processing error for position {pos.get('deviceId', '?')}: {e}")
+                logger.debug(traceback.format_exc())
 
         conn.commit()
 
@@ -403,7 +486,8 @@ def run_sync():
         devices = fetch_devices()
         sync_state["devices_fetched"] = len(devices)
 
-        positions = fetch_positions()
+        # Use extended positions endpoint for mileage/fuel data
+        positions = fetch_positions_extended()
         sync_state["positions_fetched"] = len(positions)
 
         # Process and store
