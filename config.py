@@ -12,6 +12,7 @@ API_PASSWORD = os.getenv("ATLAS_API_PASSWORD", "time2025")
 
 DEVICES_API = f"{API_BASE_URL}/devices?password={API_PASSWORD}"
 POSITIONS_API = f"{API_BASE_URL}/positions?password={API_PASSWORD}"
+POSITIONS_EXTENDED_API = f"{API_BASE_URL}/positionsextended?password={API_PASSWORD}&generator=1"
 
 # --- Database ---
 DB_NAME = os.getenv("ATLAS_DB_NAME", "mileage.db")
