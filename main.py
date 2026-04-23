@@ -310,6 +310,22 @@ def insert_mileage(conn, record):
         return False
 
 
+def extract_registration_plate(device_name):
+    """Extract the registration plate from a device name.
+    
+    Device names follow the pattern: '{description} - {plate}'
+    e.g., 'Master - WE7J513' → 'WE7J513'
+          'IVECO/IGLOPOL 70C18 - WND3988F' → 'WND3988F'
+          ' - WU9476R' → 'WU9476R'
+    """
+    if not device_name:
+        return "Unknown"
+    if " - " in device_name:
+        plate = device_name.rsplit(" - ", 1)[-1].strip()
+        return plate if plate else device_name.strip()
+    return device_name.strip()
+
+
 # ==============================
 # CORE PROCESSING LOGIC
 # ==============================
@@ -328,8 +344,11 @@ def process_data(devices, positions):
         # Support both 'id' and 'deviceId' field names
         did = d.get("id") or d.get("deviceId")
         if did is not None:
+            full_name = d.get("name") or d.get("deviceName") or "Unknown"
+            plate = extract_registration_plate(full_name)
             device_map[str(did)] = {
-                "name": d.get("name") or d.get("deviceName") or "Unknown",
+                "name": full_name,
+                "plate": plate,
                 "groupId": d.get("groupId"),
                 "status": d.get("status"),
                 "lastUpdate": d.get("lastUpdate"),
@@ -344,7 +363,7 @@ def process_data(devices, positions):
             upsert_device(
                 conn,
                 device_id=did,
-                registration=info["name"],
+                registration=info["plate"],
                 device_name=info["name"],
                 group_id=info.get("groupId"),
                 status=info.get("status"),
@@ -409,7 +428,7 @@ def process_data(devices, positions):
                 ignition_state = pos.get("ignitionState")
 
                 device_info = device_map.get(str(device_id), {})
-                registration = device_info.get("name", "Unknown")
+                registration = device_info.get("plate", "Unknown")
 
                 record = {
                     "device_id": str(device_id),
